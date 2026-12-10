@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 from langchain_core.documents import Document
 
 from personal_rag_chatbot import ingest
@@ -124,17 +125,57 @@ def test_load_documents_handles_pdf_files(monkeypatch, tmp_path, sample_pdf_docu
     pdf_file = data_dir / "sample.pdf"
     pdf_file.write_bytes(b"%PDF fake content")
 
-    class FakePDFLoader:
+    class FakePage:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            return self.text
+    
+    class FakePDFReader:
         def __init__(self, path):
             self.path = path
+            self.pages = [
+                FakePage("This is page one of pdf."),
+                FakePage("This is page two of pdf."),
+            ]
 
-        def load(self):
-            return sample_pdf_documents
 
-    monkeypatch.setattr(ingest, "PyPDFLoader", FakePDFLoader)
+    monkeypatch.setattr(ingest, "PdfReader", FakePDFReader)
 
     documents = ingest.load_documents(data_dir)
 
-    assert len(documents) == 2
-    assert documents[0].metadata["source"] == "sample.pdf"
-    assert documents[0].metadata["page"] == 0
+    assert len(documents[0]) == 2
+    assert documents[0][0].metadata["source"] == str(data_dir / "sample.pdf")
+    assert documents[0][0].metadata["page"] == 0
+    assert documents[0][0].page_content == "This is page one of pdf."
+    assert documents[0][1].metadata["page"] == 1
+    assert documents[0][1].page_content == "This is page two of pdf."
+
+
+def test_load_pdf_file_skips_empty_pages(monkeypatch, tmp_path):
+    pdf_file = tmp_path / "sample.pdf"
+    pdf_file.write_bytes(b"%PDF fake content")
+
+    class FakePage:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            return self.text
+
+    class FakePdfReader:
+        def __init__(self, path):
+            self.pages = [
+                FakePage(""),
+                FakePage("Valid pdf text"),
+                FakePage(None),
+            ]
+
+    monkeypatch.setattr(ingest, "PdfReader", FakePdfReader)
+
+    documents = ingest.load_pdf_file(pdf_file)
+
+    assert len(documents) == 1
+    assert documents[0].page_content == "Valid pdf text"
+    assert documents[0].metadata["page"] == 1
